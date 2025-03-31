@@ -36,7 +36,10 @@ android {
     }
     buildFeatures {
         compose = true
+        viewBinding = true
     }
+
+
 
     packagingOptions {
         resources {
@@ -45,6 +48,7 @@ android {
             pickFirsts.add("META-INF/LICENSE.txt")
             pickFirsts.add("META-INF/NOTICE")
             pickFirsts.add("META-INF/DEPENDENCIES")
+            pickFirsts.add("mozilla/public-suffix-list.txt")
             pickFirsts.add("META-INF/io.netty.versions.properties")
         }
     }
@@ -61,7 +65,10 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.appcompat)
-    implementation(libs.firebase.appdistribution.gradle)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.litert.gpu)
+    implementation(libs.litert)
+    implementation(libs.litert.support.api)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
@@ -79,4 +86,14 @@ dependencies {
     // Coroutines for asynchronous operations
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    implementation("androidx.camera:camera-core:1.3.0")
+    implementation("androidx.camera:camera-lifecycle:1.3.0")
+    implementation("androidx.camera:camera-view:1.3.0")
+    implementation("com.google.guava:guava:27.0.1-android")
+    implementation("androidx.camera:camera-camera2:1.3.0")
+    implementation ("com.google.mlkit:object-detection:17.0.0")
+    implementation ("com.google.mediapipe:tasks-vision:latest.release")
+
+
+
 }
