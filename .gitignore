@@ -18,3 +18,4 @@ gradle/
 .cxx
 local.properties
 /app/build/
+/app/src/main/assets
