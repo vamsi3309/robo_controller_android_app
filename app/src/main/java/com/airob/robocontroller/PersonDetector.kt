@@ -1,17 +1,14 @@
 package com.airob.robocontroller
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.RectF
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.MPImage
-import com.google.mediapipe.tasks.components.containers.Detection
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.CompatibilityList
-import org.tensorflow.lite.support.image.TensorImage
 
 class PersonDetector(context: Context) {
     private var detector: ObjectDetector
