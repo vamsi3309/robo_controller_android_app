@@ -2,7 +2,9 @@ package com.airob.robocontroller
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Bundle
 import android.util.Log
@@ -45,7 +47,10 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.opencv.android.OpenCVLoader
 import java.util.concurrent.Executors
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 
 
 class MainActivity : ComponentActivity() {
@@ -54,11 +59,21 @@ class MainActivity : ComponentActivity() {
     private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.CAMERA)
     private var lastCommand = "stop"
     private lateinit var personDetector: PersonDetector
+    private lateinit var personSegmentation: PersonSegmentation
+    private lateinit var kalmanFilter: KalmanTracker
+    private var frameCount = 0
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!OpenCVLoader.initLocal()) {
+            Log.e("OpenCV", "Unable to load OpenCV")
+        } else {
+            Log.d("OpenCV", "OpenCV loaded successfully")
+        }
         personDetector = PersonDetector(this)
+        personSegmentation = PersonSegmentation(context = this)
+        kalmanFilter = KalmanTracker()
 
 
         setContent {
@@ -74,7 +89,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    fun Overlay(results: List<PersonDetector.DetectionResult>) {
+    fun OverlayDetection(results: List<PersonDetector.DetectionResult>) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             results.forEach { result ->
                 drawRect(
@@ -96,6 +111,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Composable
+    fun OverlaySegmentation(mask: Bitmap?, centroid: Pair<Float, Float>?) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (mask != null) {
+                    drawContext.canvas.nativeCanvas.drawBitmap(
+                        mask, 0f, 0f,
+                        null)
+                }
+            centroid?.let {
+                drawContext.canvas.nativeCanvas.drawCircle(
+                    it.first,
+                    it.second,
+                    10f,
+                    Paint().apply { color = Color.RED }
+                )
+            }
+        }
+    }
 
     @Composable
     fun MainScreen() {
@@ -193,7 +226,14 @@ class MainActivity : ComponentActivity() {
         val imageAnalysis = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        var results by remember { mutableStateOf<List<PersonDetector.DetectionResult>>(emptyList()) }
+        var results by remember {
+            mutableStateOf<Pair<Bitmap?, Pair<Float, Float>?>>(
+                Pair(
+                    createBitmap(1, 1),
+                    Pair(0f, 0f)
+                )
+            )
+        }
         val previewView = remember { PreviewView(context) }
         LaunchedEffect(Unit) {
             Log.d("CameraUI", "LaunchedEffect started")
@@ -209,8 +249,7 @@ class MainActivity : ComponentActivity() {
                             Log.d("CameraUI", "imageAnalysis.setAnalyzer started")
                             try {
                                 // Process your image...
-                                val newResults = processImage(image, previewView)
-                                results = newResults
+                                results = processImageBySegmentation(image, previewView)
                             } catch (e: Exception) {
                                 Log.e("CameraUI", "Error processing image", e)
                                 e.printStackTrace()
@@ -256,7 +295,7 @@ class MainActivity : ComponentActivity() {
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            Overlay(results = results)
+            OverlaySegmentation(results.first, results.second)
         }
     }
 
@@ -300,7 +339,7 @@ class MainActivity : ComponentActivity() {
         toast.show()
     }
 
-    private fun processImage(
+    private fun processImageByDetection(
         image: ImageProxy,
         previewView: PreviewView
     ): List<PersonDetector.DetectionResult> {
@@ -363,5 +402,87 @@ class MainActivity : ComponentActivity() {
         }
         image.close()
         return correctedResults ?: emptyList()
+    }
+
+
+    private fun processImageBySegmentation(
+        image: ImageProxy,
+        previewView: PreviewView
+    ): Pair<Bitmap?, Pair<Float, Float>?> {
+        var results: PersonSegmentation.ResultBundle? = null
+        var bitmap: Bitmap? = null
+        var centroid: Pair<Float, Float>? = null;
+        if (frameCount % 15 == 0) {
+            while (results == null) {
+                results = personSegmentation.segmentLiveStreamFrame(image, false)
+            }
+            bitmap = personSegmentation.setResults(results, previewView)
+            centroid = bitmap?.let { calculateCentroid(it, previewView.width, previewView.height) }
+            if (centroid != null)
+                kalmanFilter.correct(centroid.first, centroid.second)
+            return Pair(bitmap, centroid);
+        } else {
+            val prediction = kalmanFilter.predict()
+            centroid = Pair(prediction.x.toFloat(), prediction.y.toFloat())
+        }
+        frameCount++
+        if (centroid != null)
+            sendMoveCommand(centroid, previewView)
+//        else
+//            sendCommand("stop")
+        image.close()
+        return Pair(null, centroid);
+    }
+
+    fun sendMoveCommand(predicted: Pair<Float, Float>, previewView: PreviewView) {
+        val centerX = predicted.first
+        val centerY = predicted.second
+
+        val screenCenterX = previewView.width / 2.0
+        val screenCenterY = previewView.height / 2.0
+
+        val deltaX = centerX - screenCenterX
+        val deltaY = centerY - screenCenterY
+
+        val thresholdX = 100
+        val thresholdY = 100
+
+//        when {
+//            deltaX < -thresholdX -> sendCommand("left")
+//            deltaX > thresholdX -> sendCommand("right")
+//            deltaY < -thresholdY -> sendCommand("forward") // person is far (upper side)
+//            deltaY > thresholdY -> sendCommand("backward") // person is too close (bottom side)
+//            else -> sendCommand("stop")
+//        }
+    }
+
+    // Helper function to calculate centroid from the ByteBuffer mask
+    private fun calculateCentroid(
+        bitmap: Bitmap,
+        previewWidth: Int,
+        previewHeight: Int
+    ): Pair<Float, Float>? {
+        var sumX = 0.0
+        var sumY = 0.0
+        var pixelCount = 0
+        val outputWidth = bitmap.width
+        val outputHeight = bitmap.height
+        val scaleX = outputWidth.toFloat() / previewWidth
+        val scaleY = outputHeight.toFloat() / previewHeight
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                val maskPixelValue = bitmap[x, y]
+                if (maskPixelValue != -16777216) {
+                    sumX += x * scaleX
+                    sumY += y * scaleY
+                    pixelCount++
+                }
+            }
+        }
+        return if (pixelCount > 0) {
+            Pair((sumX / pixelCount).toFloat(), (sumY / pixelCount).toFloat())
+        } else {
+            null // No person detected
+        }
     }
 }
