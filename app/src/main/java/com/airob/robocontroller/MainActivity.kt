@@ -407,31 +407,30 @@ class MainActivity : ComponentActivity() {
 
     private fun processImageBySegmentation(
         image: ImageProxy,
-        previewView: PreviewView
+        previewView: PreviewView,
     ): Pair<Bitmap?, Pair<Float, Float>?> {
         var results: PersonSegmentation.ResultBundle? = null
         var bitmap: Bitmap? = null
         var centroid: Pair<Float, Float>? = null;
-        if (frameCount % 15 == 0) {
-            while (results == null) {
-                results = personSegmentation.segmentLiveStreamFrame(image, false)
-            }
-            bitmap = personSegmentation.setResults(results, previewView)
+        if (frameCount % 5 == 0) {
+            results = personSegmentation.segmentLiveStreamFrame(image, false)
+            bitmap = results?.let { personSegmentation.setResults(it, previewView) }
             centroid = bitmap?.let { calculateCentroid(it, previewView.width, previewView.height) }
+            Log.e("centroid during detection", String.format("frame count: %s, centroid: %s", frameCount.toString(), centroid.toString()))
             if (centroid != null)
                 kalmanFilter.correct(centroid.first, centroid.second)
-            return Pair(bitmap, centroid);
         } else {
             val prediction = kalmanFilter.predict()
-            centroid = Pair(prediction.x.toFloat(), prediction.y.toFloat())
+            centroid = Pair(prediction.x.toFloat(),     prediction.y.toFloat() )
+            Log.e("centroid after detection", String.format("frame count: %s, centroid: %s", frameCount.toString(), centroid.toString()))
         }
-        frameCount++
+        frameCount += 1
         if (centroid != null)
             sendMoveCommand(centroid, previewView)
 //        else
 //            sendCommand("stop")
         image.close()
-        return Pair(null, centroid);
+        return Pair(bitmap, centroid);
     }
 
     fun sendMoveCommand(predicted: Pair<Float, Float>, previewView: PreviewView) {
@@ -472,7 +471,7 @@ class MainActivity : ComponentActivity() {
         for (y in 0 until bitmap.height) {
             for (x in 0 until bitmap.width) {
                 val maskPixelValue = bitmap[x, y]
-                if (maskPixelValue != -16777216) {
+                if (maskPixelValue == Color.argb(180, 0, 255, 0)) {
                     sumX += x * scaleX
                     sumY += y * scaleY
                     pixelCount++

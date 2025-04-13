@@ -271,7 +271,7 @@ class PersonSegmentation(
         fun onResults(resultBundle: ResultBundle)
     }
 
-    public fun setResults(
+    fun setResults(
         resultBundle: ResultBundle,
         previewView: PreviewView
     ): Bitmap? {  // Return Bitmap? to indicate potential failure
@@ -304,8 +304,12 @@ class PersonSegmentation(
                 // Handle potential IndexOutOfBoundsException during byteBuffer.get()
                 try {
                     val index = byteBuffer.get(byteBufferIndex).toUInt() % 20U
-                    val color = PersonSegmentation.labelColors[index.toInt()].toAlphaColor()
-                    pixels[y * previewWidth + x] = color
+                    if (index.toInt() == 15){
+                        pixels[y * previewWidth + x] = Color.argb(180, 0, 255, 0)
+                    }
+                    else{
+                        pixels[y * previewWidth + x] = Color.TRANSPARENT
+                    }
                 } catch (e: IndexOutOfBoundsException) {
                     Log.e(
                         "PersonSegmentation",
