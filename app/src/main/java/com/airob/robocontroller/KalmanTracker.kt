@@ -5,7 +5,6 @@ import org.opencv.video.KalmanFilter
 
 class KalmanTracker {
     private val kalman = KalmanFilter(4, 2, 0, CvType.CV_32F)
-    private val state = Mat(4, 1, CvType.CV_32F)
     private val measurement = Mat(2, 1, CvType.CV_32F)
 
     init {
