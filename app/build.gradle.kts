@@ -93,7 +93,5 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.3.0")
     implementation ("com.google.mlkit:object-detection:17.0.0")
     implementation ("com.google.mediapipe:tasks-vision:latest.release")
-
-
-
+    implementation("org.opencv:opencv:4.11.0")
 }
