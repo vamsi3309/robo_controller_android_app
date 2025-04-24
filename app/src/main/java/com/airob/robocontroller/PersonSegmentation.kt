@@ -20,7 +20,7 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 
 
 class PersonSegmentation(
-    var currentDelegate: Int = DELEGATE_CPU,
+    var currentDelegate: Int = DELEGATE_CPU ,
     var runningMode: RunningMode = RunningMode.IMAGE,
     var currentModel: Int = MODEL_DEEPLABV3,
     val context: Context,
@@ -92,7 +92,7 @@ class PersonSegmentation(
                 .setRunningMode(runningMode)
                 .setBaseOptions(baseOptions)
                 .setOutputCategoryMask(true)
-                .setOutputConfidenceMasks(false)
+                .setOutputConfidenceMasks(true)
 
             if (runningMode == RunningMode.LIVE_STREAM) {
                 optionsBuilder.setResultListener(this::returnSegmentationResult)

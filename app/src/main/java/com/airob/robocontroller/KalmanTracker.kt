@@ -5,6 +5,7 @@ import org.opencv.video.KalmanFilter
 
 class KalmanTracker {
     private val kalman = KalmanFilter(4, 2, 0, CvType.CV_32F)
+    private val state = Mat(4, 1, CvType.CV_32F)  // [x, y, dx, dy]
     private val measurement = Mat(2, 1, CvType.CV_32F)
 
     init {
@@ -19,6 +20,11 @@ class KalmanTracker {
         Core.setIdentity(kalman._processNoiseCov, Scalar(1e-2))
         Core.setIdentity(kalman._measurementNoiseCov, Scalar(1e-1))
         Core.setIdentity(kalman._errorCovPost, Scalar(1.0))
+    }
+
+    fun init(x: Float, y: Float){
+        state.put(0, 0, x.toDouble(), y.toDouble(), 0.0, 0.0)
+        kalman._statePost = state.clone()
     }
 
     fun predict(): Point {
