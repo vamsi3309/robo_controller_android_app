@@ -19,3 +19,4 @@ gradle/
 local.properties
 /app/build/
 /app/src/main/assets
+*.log

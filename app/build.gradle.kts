@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -94,4 +95,6 @@ dependencies {
     implementation ("com.google.mlkit:object-detection:17.0.0")
     implementation ("com.google.mediapipe:tasks-vision:latest.release")
     implementation("org.opencv:opencv:4.11.0")
+    implementation(platform("com.google.firebase:firebase-bom:33.12.0"))
+    implementation("com.google.firebase:firebase-analytics")
 }
