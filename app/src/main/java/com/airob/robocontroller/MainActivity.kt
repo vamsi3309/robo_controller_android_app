@@ -3,8 +3,6 @@ package com.airob.robocontroller
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.Color
-import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Bundle
 import android.util.Log
@@ -17,10 +15,8 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -56,12 +52,12 @@ import org.opencv.android.OpenCVLoader
 import java.util.concurrent.Executors
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
-import java.util.Collections
-import kotlin.io.path.moveTo
-import kotlin.text.toFloat
+import androidx.compose.ui.graphics.asAndroidBitmap
+import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenterResult
+import kotlin.math.sqrt
+import kotlin.math.pow
 
-
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PersonSegmentation.SegmenterListener {
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val REQUEST_CODE_PERMISSIONS = 10
     private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.CAMERA)
@@ -72,8 +68,9 @@ class MainActivity : ComponentActivity() {
     private var frameCount = 0
     private var trackerInitialized: Boolean = false
     private var overlay: Overlay = Overlay()
-    var results: PersonSegmentation.ResultBundle? = null
-    var lastCentroid: Pair<Float, Float>? = null;
+    private var results: PersonSegmentation.ResultBundle? = null
+    private var lastCentroid: Pair<Float, Float>? = null;
+    private var bitmap: Bitmap? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -270,16 +267,16 @@ class MainActivity : ComponentActivity() {
 
     private fun sendCommand(command: String) {
         Log.e("Robot Command", command)
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                RetrofitClient.apiService.sendCommand(Command(command))
-            } catch (e: Exception) {
-                e.printStackTrace()
-                runOnUiThread {
-                    showToast("Failed to send command")
-                }
-            }
-        }
+//        CoroutineScope(Dispatchers.IO).launch {
+//            try {
+//                RetrofitClient.apiService.sendCommand(Command(command))
+//            } catch (e: Exception) {
+//                e.printStackTrace()
+//                runOnUiThread {
+//                    showToast("Failed to send command")
+//                }
+//            }
+//        }
     }
 
     private fun allPermissionsGranted() = REQUIRED_PERMISSIONS.all {
@@ -379,11 +376,10 @@ class MainActivity : ComponentActivity() {
         image: ImageProxy,
         previewView: PreviewView,
     ): Overlay.OverlayResult {
-        var bitmap: Bitmap? = null
         var centroid: Pair<Float, Float>? = null;
         if (frameCount % 1 == 0) {
-            results = personSegmentation.segmentLiveStreamFrame(image, false)
-            bitmap = results?.let { personSegmentation.setResults(it, previewView) }
+            results = personSegmentation.segmentLiveStreamFrame(image, previewView)
+            bitmap = results?.categoryMaskBitmap
             centroid = bitmap?.let { calculateCentroid(it, previewView.width, previewView.height) }
             Log.e(
                 "centroid during detection",
@@ -415,12 +411,9 @@ class MainActivity : ComponentActivity() {
         }
         frameCount += 1
         var command: String = "stop"
-        if (centroid != null){
-            if (centroid.first != 0f && centroid.second != 0f && results != null){
+        if (centroid != null && centroid.first != 0f && centroid.second != 0f && results != null) {
                 command = sendMoveCommand(centroid, previewView)
-            }
-        }
-        else
+        } else
             sendCommand("stop")
         lastCentroid = centroid
 
@@ -429,44 +422,94 @@ class MainActivity : ComponentActivity() {
     }
 
 
+//    private fun sendMoveCommand(predicted: Pair<Float, Float>, previewView: PreviewView): String {
+//        val centerX = predicted.first
+//        val centerY = predicted.second
+//
+//        val screenCenterX = previewView.width / 2.0
+//        val screenCenterY = 100
+//
+//        val deltaX = centerX - screenCenterX
+//        val deltaY = centerY - screenCenterY
+//
+//        val thresholdX = threasholdWindowSize
+//        val thresholdY = threasholdWindowSize
+//
+//        Log.e("tracking_point", String.format("%s, %s", centerX.toString(), centerY.toString()))
+//        Log.e("delta", String.format("%s, %s", deltaX.toString(), deltaY.toString()))
+//
+//        when {
+//            deltaX < -thresholdX -> {
+//                sendCommand("left");
+//                return "left";
+//            }
+//
+//            deltaX > thresholdX -> {
+//                sendCommand("right")
+//                return "right"
+//            }
+//
+//            deltaY < -thresholdY -> {
+//                sendCommand("forward")
+//                return "forward"
+//            } // person is far (upper side)
+//            deltaY > thresholdY -> {
+//                sendCommand("backward")
+//                return "backward"
+//            } // person is too close (bottom side)
+//            else -> {
+//                sendCommand("stop")
+//                return "stop"
+//            }
+//        }
+//    }
+
+
     private fun sendMoveCommand(predicted: Pair<Float, Float>, previewView: PreviewView): String {
         val centerX = predicted.first
         val centerY = predicted.second
 
         val screenCenterX = previewView.width / 2.0
-        val screenCenterY = previewView.height / 2.0
+        val screenCenterY = previewView.height / 2.0// Use the center of the preview.
 
         val deltaX = centerX - screenCenterX
         val deltaY = centerY - screenCenterY
 
-        val thresholdX = threasholdWindowSize
-        val thresholdY = threasholdWindowSize
+        // Calculate the Euclidean distance
+        val distance = sqrt(deltaX.pow(2) + deltaY.pow(2))
+        val thresholdDistance = threasholdWindowSize // You can adjust this based on your needs
 
         Log.e("tracking_point", String.format("%s, %s", centerX.toString(), centerY.toString()))
         Log.e("delta", String.format("%s, %s", deltaX.toString(), deltaY.toString()))
-
-        when {
-            deltaX < -thresholdX -> {
-                sendCommand("left");
-                return "left";
+        Log.e("distance", String.format("%s", distance.toString()))
+        return when {
+            distance < thresholdDistance -> {
+                sendCommand("stop")
+                "stop" // Person is within the threshold, stop moving
             }
 
-            deltaX > thresholdX -> {
+            deltaX < -0.1f * previewView.width -> {
+                sendCommand("left")
+                "left" // Person is to the left of the center
+            }
+
+            deltaX > 0.1f * previewView.width -> {
                 sendCommand("right")
-                return "right"
+                "right" // Person is to the right of the center
             }
 
-            deltaY < -thresholdY -> {
+            deltaY < -0.1f * previewView.height -> {
                 sendCommand("forward")
-                return "forward"
-            } // person is far (upper side)
-            deltaY > thresholdY -> {
+                "forward" // Person is above the center (farther away)
+            }
+            deltaY > 0.1f * previewView.height -> {
                 sendCommand("backward")
-                return "backward"
-            } // person is too close (bottom side)
+                "backward" // Person is below the center (closer)
+            }
+
             else -> {
                 sendCommand("stop")
-                return "stop"
+                "stop"//Default action
             }
         }
     }
@@ -492,7 +535,7 @@ class MainActivity : ComponentActivity() {
         for (y in 0 until bitmap.height) {
             for (x in 0 until bitmap.width) {
                 val maskPixelValue = bitmap[x, y]
-                if (maskPixelValue == android.graphics.Color.argb(180, 0, 255, 0)) {
+                if (maskPixelValue == android.graphics.Color.argb(128, 0, 255, 0)) {
                     personDetected = true
                     sumX += x * scaleX
                     sumY += y * scaleY
@@ -501,13 +544,47 @@ class MainActivity : ComponentActivity() {
             }
         }
         return if (pixelCount > 0) {
-            Pair(topX.toFloat(), topY.toFloat())
+            Pair((sumX / pixelCount).toFloat(), (sumY / pixelCount).toFloat())
         } else {
             null // No person detected
         }
     }
 
+
     companion object {
         const val threasholdWindowSize: Float = 100f
+    }
+
+    override fun onError(error: String, errorCode: Int) {
+        TODO("Not yet implemented")
+    }
+
+    override fun onResults(result: PersonSegmentation.ResultBundle) {
+        var centroid: Pair<Float, Float>? = null;
+        bitmap = results?.categoryMaskBitmap
+        centroid = bitmap?.let { calculateCentroid(it, result.width, result.height) }
+        Log.e(
+            "centroid during detection",
+            String.format(
+                "frame count: %s, centroid: %s",
+                frameCount.toString(),
+                centroid.toString()
+            )
+        )
+        if (centroid != null) {
+            if (!trackerInitialized) {
+                kalmanFilter.init(centroid.first, centroid.second)
+                trackerInitialized = true
+            } else {
+                kalmanFilter.correct(centroid.first, centroid.second)
+            }
+        }
+
+        var command: String = "stop"
+        if (centroid != null && centroid.first != 0f && centroid.second != 0f && results != null) {
+            command = sendMoveCommand(centroid, previewView)
+        } else
+            sendCommand("stop")
+        lastCentroid = centroid
     }
 }

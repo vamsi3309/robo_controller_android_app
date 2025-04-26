@@ -13,15 +13,23 @@ import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter
 import android.util.Log
 import androidx.camera.core.ImageProxy
 import androidx.camera.view.PreviewView
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenterResult
 import com.google.mediapipe.framework.image.ByteBufferExtractor
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
+import androidx.core.graphics.set
+import java.nio.FloatBuffer
+import kotlin.math.exp
 
 
 class PersonSegmentation(
-    var currentDelegate: Int = DELEGATE_CPU ,
-    var runningMode: RunningMode = RunningMode.IMAGE,
+    var currentDelegate: Int = DELEGATE_GPU ,
+    var runningMode: RunningMode = RunningMode.LIVE_STREAM,
     var currentModel: Int = MODEL_DEEPLABV3,
     val context: Context,
     var imageSegmenterListener: SegmenterListener? = null
@@ -125,7 +133,7 @@ class PersonSegmentation(
 
     // Runs image segmentation on live streaming cameras frame-by-frame and
     // returns the results asynchronously to the caller.
-    fun segmentLiveStreamFrame(imageProxy: ImageProxy, isFrontCamera: Boolean): ResultBundle? {
+    fun segmentLiveStreamFrame(imageProxy: ImageProxy) {
         val rotationDegrees = imageProxy.imageInfo.rotationDegrees
 
         // Convert ImageProxy to Bitmap
@@ -142,66 +150,11 @@ class PersonSegmentation(
 
 //        val mpImage = imageProxy.toMpImage()
         val mpImage = BitmapImageBuilder(bitmap).build()
-
-        val segmentationResult = imagesegmenter?.segment(mpImage)
-        if (segmentationResult != null) {
-            return ResultBundle(
-                ByteBufferExtractor.extract(segmentationResult.categoryMask().get()),
-                mpImage.width,
-                mpImage.height, 0
-            )
-        }
-        return null;
+        //insert time taken for inference here
+        val timestamp = SystemClock.uptimeMillis()
+        imagesegmenter?.segmentAsync(mpImage, timestamp)
     }
 
-
-    // Runs image segmentation on single image and
-// returns the results asynchronously to the caller.
-    fun segmentImageFile(mpImage: MPImage): ImageSegmenterResult? {
-        if (runningMode != RunningMode.IMAGE) {
-            throw IllegalArgumentException(
-                "Attempting to call segmentImageFile" + " while not using RunningMode.IMAGE"
-            )
-        }
-        return imagesegmenter?.segment(mpImage)
-    }
-
-    // Runs image segmentation on each video frame and
-// returns the results asynchronously to the caller.
-    @kotlin.jvm.Throws(Exception::class)
-    fun segmentVideoFile(mpImage: MPImage): ImageSegmenterResult? {
-        if (runningMode != RunningMode.VIDEO) {
-            throw IllegalArgumentException(
-                "Attempting to call segmentVideoFile" + " while not using RunningMode.VIDEO"
-            )
-        }
-
-        return imagesegmenter?.segmentForVideo(
-            mpImage,
-            SystemClock.uptimeMillis()
-        )
-    }
-
-    private fun returnSegmentationResult(
-        result: ImageSegmenterResult, image: MPImage
-    ) {
-        val finishTimeMs = SystemClock.uptimeMillis()
-
-        val inferenceTime = finishTimeMs - result.timestampMs()
-
-        // We only need the first mask for this sample because we are using
-        // the OutputType CATEGORY_MASK, which only provides a single mask.
-        val mpImage = result.categoryMask().get()
-
-        imageSegmenterListener?.onResults(
-            ResultBundle(
-                ByteBufferExtractor.extract(mpImage),
-                mpImage.width,
-                mpImage.height,
-                inferenceTime
-            )
-        )
-    }
 
     // Return errors thrown during segmentation to this
 // ImageSegmenterHelper's caller
@@ -211,12 +164,6 @@ class PersonSegmentation(
         )
     }
 
-    data class ResultBundle(
-        val results: ByteBuffer,
-        val width: Int,
-        val height: Int,
-        val inferenceTime: Long,
-    )
 
     fun ImageProxy.toMpImage(): MPImage {
         val bitmap = this.toBitmap()  // Convert ImageProxy to Bitmap
@@ -268,7 +215,56 @@ class PersonSegmentation(
 
     interface SegmenterListener {
         fun onError(error: String, errorCode: Int = OTHER_ERROR)
-        fun onResults(resultBundle: ResultBundle)
+        fun onResults(result: ResultBundle)
+    }
+
+    private fun prepareResults(
+                               segmentationResult: ImageSegmenterResult,
+                               inferenceTime: Long,
+                               confidenceThreshold: Float = 0.75f): ResultBundle {
+        val categoryMask = segmentationResult.categoryMask().get()
+        val previewWidth = categoryMask.width
+        val previewHeight = categoryMask.height
+        val outputWidth = categoryMask.width
+        val outputHeight = categoryMask.height
+        val categoryMaskBuffer = ByteBufferExtractor.extract(categoryMask)
+        val categoryMaskBitmap = createBitmap(previewWidth, previewHeight)
+        val confidenceMasks = segmentationResult.confidenceMasks().get()
+        val confidenceMask = confidenceMasks[14]
+        val confidenceMaskBuffer = ByteBufferExtractor.extract(confidenceMask)
+        confidenceMaskBuffer.rewind()
+
+        val scaleX = outputWidth.toFloat() / previewWidth
+        val scaleY = outputHeight.toFloat() / previewHeight
+
+        // Create a bitmap from the confidenceMaskBuffer
+        // Iterate through the confidenceMaskBuffer and set pixel colors
+
+        // Iterate through the categoryMaskBuffer and set pixel colors
+        for (y in 0 until previewHeight) {
+            for (x in 0 until previewWidth) {
+                val originalX = (x * scaleX).toInt().coerceIn(0, outputWidth - 1)
+                val originalY = (y * scaleY).toInt().coerceIn(0, outputHeight - 1)
+                val byteBufferIndex = originalY * outputWidth + originalX
+                val categoryValue = categoryMaskBuffer.get(byteBufferIndex).toInt() // Assuming uint8 format
+                val color = when (categoryValue) {
+                    15 -> {
+                        if (confidenceMaskBuffer.get(byteBufferIndex) > confidenceThreshold){
+                            Color.GREEN
+                        } else {
+                            Color.BLACK
+                        }
+                    }
+                    else -> Color.BLACK // Unknown
+                }
+                categoryMaskBitmap[x, y] = color.toAlphaColor()
+            }
+        }
+
+        confidenceMask.close()
+        categoryMask.close()
+        return ResultBundle(categoryMaskBuffer,outputWidth, outputHeight, categoryMaskBitmap, inferenceTime)
+
     }
 
     fun setResults(
@@ -324,6 +320,46 @@ class PersonSegmentation(
 
         return Bitmap.createBitmap(pixels, previewWidth, previewHeight, Bitmap.Config.ARGB_8888)
     }
+
+    private fun softmax(logits: FloatArray): FloatArray {
+        val expLogits = logits.map{ exp(it) }
+        val sumExpLogits = expLogits.sum()
+        return expLogits.map { it / sumExpLogits }.toFloatArray()
+    }
+
+    private fun returnSegmentationResult(
+        result: ImageSegmenterResult, image: MPImage
+    ) {
+        val finishTimeMs = SystemClock.uptimeMillis()
+
+        val inferenceTime = finishTimeMs - result.timestampMs()
+
+        val resultBundle = prepareResults(result, inferenceTime)
+
+        imageSegmenterListener?.onResults(
+            resultBundle
+        )
+    }
+
+
+    interface SegmentationListener {
+        fun onError(error: String)
+        fun onResults(
+            results: ImageSegmenterResult,
+            inferenceTime: Long,
+            imageHeight: Int,
+            imageWidth: Int
+        )
+    }
+
+    data class ResultBundle(
+        val results: ByteBuffer,
+        val width: Int,
+        val height: Int,
+        val categoryMaskBitmap: Bitmap?,
+        val inferenceTime: Long
+    )
+
 
 }
 
