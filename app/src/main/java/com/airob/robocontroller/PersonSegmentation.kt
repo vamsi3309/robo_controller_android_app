@@ -142,8 +142,10 @@ class PersonSegmentation(
 
 //        val mpImage = imageProxy.toMpImage()
         val mpImage = BitmapImageBuilder(bitmap).build()
-
+        val beforeSegmentationTime: Long = System.currentTimeMillis()
         val segmentationResult = imagesegmenter?.segment(mpImage)
+        val afterSegmentationTime: Long = System.currentTimeMillis()
+        Log.e("segmentation_time", (afterSegmentationTime - beforeSegmentationTime).toString())
         if (segmentationResult != null) {
             return ResultBundle(
                 ByteBufferExtractor.extract(segmentationResult.categoryMask().get()),

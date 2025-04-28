@@ -1,11 +1,10 @@
 package com.airob.robocontroller
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -13,15 +12,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.getValue
@@ -29,19 +27,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -49,45 +45,61 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import org.opencv.android.OpenCVLoader
 import java.util.concurrent.Executors
-import androidx.core.graphics.createBitmap
-import androidx.core.graphics.get
-import java.util.Collections
-import kotlin.io.path.moveTo
-import kotlin.text.toFloat
+import androidx.core.view.WindowCompat
+import com.airob.robocontroller.robo_interface.RobotControl
+import com.airob.robocontroller.ui.theme.Pink40
+import com.airob.robocontroller.ui.theme.Pink80
+import com.airob.robocontroller.ui.theme.Purple40
+import com.airob.robocontroller.ui.theme.Purple80
+import com.airob.robocontroller.ui.theme.PurpleGrey40
+import com.airob.robocontroller.ui.theme.PurpleGrey80
 
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), OverlayResultListener{
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val REQUEST_CODE_PERMISSIONS = 10
     private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.CAMERA)
     private var lastCommand = "stop"
-    private lateinit var personDetector: PersonDetector
-    private lateinit var personSegmentation: PersonSegmentation
-    private lateinit var kalmanFilter: KalmanTracker
-    private var frameCount = 0
-    private var trackerInitialized: Boolean = false
-    private var overlay: Overlay = Overlay()
-    var results: PersonSegmentation.ResultBundle? = null
-    var lastCentroid: Pair<Float, Float>? = null;
+    private var robotControl: RobotControl = RobotControl()
+    private var overlayResult: Overlay.OverlayResult? by mutableStateOf(null)
+    private val overlay: Overlay = Overlay()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!OpenCVLoader.initLocal()) {
-            Log.e("OpenCV", "Unable to load OpenCV")
-        } else {
-            Log.d("OpenCV", "OpenCV loaded successfully")
-        }
-        personDetector = PersonDetector(this)
-        personSegmentation = PersonSegmentation(context = this)
-        kalmanFilter = KalmanTracker()
-
         setContent {
-            MainScreen()
+            MyApplicationTheme {
+                // A surface container using the 'background' color from the theme
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    val navController = rememberNavController()
+                    val context = LocalContext.current
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = "control"
+                        ) {
+                            composable("control") {
+                                Log.d("MainActivity", "ManualControllerFragment composable called")
+                                ControlUI(navController)
+                            }
+                            composable("automatic_controller") {
+                                Log.d("MainActivity", "AutomaticControllerFragment composable called")
+                                AutomaticController()
+                            }
+
+                        }
+                    }
+                    if (!allPermissionsGranted()) {
+                        ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            REQUIRED_PERMISSIONS,
+                            REQUEST_CODE_PERMISSIONS
+                        )
+                    }
+                }
+            }
         }
 
 
@@ -98,14 +110,67 @@ class MainActivity : ComponentActivity() {
         cameraExecutor.shutdown()
     }
 
+
+    private val DarkColorScheme = darkColorScheme(
+        primary = Purple80,
+        secondary = PurpleGrey80,
+        tertiary = Pink80
+    )
+
+    private val LightColorScheme = lightColorScheme(
+        primary = Purple40,
+        secondary = PurpleGrey40,
+        tertiary = Pink40
+    )
+
     @Composable
-    fun MainScreen() {
-        val navController = rememberNavController()
-        NavHost(navController = navController, startDestination = "control") {
-            composable("control") { ControlUI(navController) }
-            composable("camera") { CameraUI() }
+    fun MyApplicationTheme(
+        darkTheme: Boolean = isSystemInDarkTheme(),
+        // Dynamic color is available on Android 12+
+        dynamicColor: Boolean = true,
+        content: @Composable () -> Unit
+    ) {
+        val colorScheme = when {
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                val context = LocalContext.current
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+
+            darkTheme -> DarkColorScheme
+            else -> LightColorScheme
         }
+        val view = LocalView.current
+        if (!view.isInEditMode) {
+            SideEffect {
+                val window = (view.context as Activity).window
+                window.statusBarColor = colorScheme.primary.toArgb()
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = darkTheme
+            }
+        }
+
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = Shapes,
+            content = content
+        )
     }
+
+    val Typography = Typography(
+        bodyLarge = TextStyle(
+            fontFamily = FontFamily.Default,
+            fontWeight = FontWeight.Normal,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
+            letterSpacing = 0.5.sp
+        )
+    )
+
+    val Shapes = Shapes(
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(4.dp),
+        large = RoundedCornerShape(0.dp)
+    )
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
@@ -116,7 +181,7 @@ class MainActivity : ComponentActivity() {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Button(onClick = {
-                sendCommand("forward")
+                robotControl.sendCommand("forward")
                 lastCommand = "forward"
             }) {
                 Text("Move Forward")
@@ -129,11 +194,11 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.pointerInteropFilter {
                         when (it.action) {
                             android.view.MotionEvent.ACTION_DOWN -> {
-                                sendCommand("left")
+                                robotControl.sendCommand("left")
                             }
 
                             android.view.MotionEvent.ACTION_UP -> {
-                                sendCommand(lastCommand)
+                                robotControl.sendCommand(lastCommand)
                             }
                         }
                         true
@@ -148,11 +213,11 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.pointerInteropFilter {
                         when (it.action) {
                             android.view.MotionEvent.ACTION_DOWN -> {
-                                sendCommand("right")
+                                robotControl.sendCommand("right")
                             }
 
                             android.view.MotionEvent.ACTION_UP -> {
-                                sendCommand(lastCommand)
+                                robotControl.sendCommand(lastCommand)
                             }
                         }
                         true
@@ -163,47 +228,39 @@ class MainActivity : ComponentActivity() {
             }
             Spacer(modifier = Modifier.height(16.dp))
             Button(onClick = {
-                sendCommand("backward")
+                robotControl.sendCommand("backward")
                 lastCommand = "backward"
             }) {
                 Text("Move Backward")
             }
             Spacer(modifier = Modifier.height(16.dp))
             Button(onClick = {
-                sendCommand("stop")
+                robotControl.sendCommand("stop")
                 lastCommand = "stop"
             }) {
                 Text("Stop")
             }
             Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = { navController.navigate("camera") }) {
-                Text("Open Camera")
+            Button(onClick = { navController.navigate("automatic_controller") }) {
+                Text("Automatic Controller")
             }
         }
     }
 
     @Composable
-    fun CameraUI() {
+    fun AutomaticController() {
         Log.d("CameraUI", "CameraUI() called")
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         val preview = Preview.Builder().build()
         val cameraSelector = CameraSelector.Builder()
-            .requireLensFacing(CameraSelector.LENS_FACING_BACK) // Changed to back camera
+            .requireLensFacing(CameraSelector.LENS_FACING_FRONT) // Changed to back camera
             .build()
         val imageAnalysis = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        var results by remember {
-            mutableStateOf<Overlay.OverlayResult>(
-                Overlay.OverlayResult(
-                    createBitmap(1, 1),
-                    Pair(0f, 0f),
-                    "stop"
-                )
-            )
-        }
         val previewView = remember { PreviewView(context) }
+        val imageAnalyzer: MyImageAnalyzer = MyImageAnalyzer(this,  previewView)
         LaunchedEffect(Unit) {
             Log.d("CameraUI", "LaunchedEffect started")
             if (allPermissionsGranted()) {
@@ -218,12 +275,10 @@ class MainActivity : ComponentActivity() {
                             Log.d("CameraUI", "imageAnalysis.setAnalyzer started")
                             try {
                                 // Process your image...
-                                results = processImageBySegmentation(image, previewView)
+                                imageAnalyzer.analyze(image)
                             } catch (e: Exception) {
                                 Log.e("CameraUI", "Error processing image", e)
                                 e.printStackTrace()
-                            } finally {
-                                image.close() // Always close to allow the next frame
                             }
                         }
                         try {
@@ -255,7 +310,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()){
             AndroidView(
                 factory = { context ->
                     previewView.apply {
@@ -264,23 +319,18 @@ class MainActivity : ComponentActivity() {
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            overlay.OverlaySegmentation(results)
+        if (overlayResult != null){
+            if (overlayResult!!.bitmap != null){
+                 overlay.OverlaySegmentation(overlayResult!!)
+            } else {
+                overlay.OverlaySegmentation(
+                    Overlay.OverlayResult(previewView.bitmap,
+                    overlayResult!!.centroid, overlayResult!!.command))
+            }
+        }
         }
     }
 
-    private fun sendCommand(command: String) {
-        Log.e("Robot Command", command)
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                RetrofitClient.apiService.sendCommand(Command(command))
-            } catch (e: Exception) {
-                e.printStackTrace()
-                runOnUiThread {
-                    showToast("Failed to send command")
-                }
-            }
-        }
-    }
 
     private fun allPermissionsGranted() = REQUIRED_PERMISSIONS.all {
         ContextCompat.checkSelfPermission(
@@ -309,205 +359,13 @@ class MainActivity : ComponentActivity() {
         toast.show()
     }
 
-    private fun processImageByDetection(
-        image: ImageProxy,
-        previewView: PreviewView
-    ): List<PersonDetector.DetectionResult> {
-        val results = personDetector.detect(image)
-        val correctedResults = results?.map { result ->
-            val boundingBox = result.boundingBox
-            val imageWidth = image.width.toFloat()
-            val imageHeight = image.height.toFloat()
-            val previewWidth = previewView.width.toFloat()
-            val previewHeight = previewView.height.toFloat()
-
-            val scaleX = previewWidth / imageWidth
-            val scaleY = previewHeight / imageHeight
-
-            val scaledLeft = boundingBox.left * scaleX
-            val scaledTop = boundingBox.top * scaleY
-            val scaledRight = boundingBox.right * scaleX
-            val scaledBottom = boundingBox.bottom * scaleY
-
-            val correctedBoundingBox = RectF(scaledLeft, scaledTop, scaledRight, scaledBottom)
-            PersonDetector.DetectionResult(correctedBoundingBox, result.label)
-        }
-
-        // Check if a person is detected and send commands to the robot
-        if (correctedResults != null) {
-            if (correctedResults.any { it.label == "person" }) {
-                val personResult = correctedResults.first { it.label == "person" }
-                val personCenterX = personResult.boundingBox.centerX()
-                val personWidth = personResult.boundingBox.width()
-                val previewCenterX = previewView.width / 2f
-                val centerThreshold = previewView.width / 4f // Adjust this threshold as needed
-                val minWidth = previewView.width / 4f // Adjust this threshold as needed
-                val maxWidth = previewView.width / 2f // Adjust this threshold as needed
-
-                if (personCenterX < previewCenterX - centerThreshold) {
-                    sendCommand("left")
-                    Log.e("Person detected", "left")
-                } else if (personCenterX > previewCenterX + centerThreshold) {
-                    sendCommand("right")
-                    Log.e("Person detected", "right")
-                } else {
-                    if (personWidth < minWidth) {
-                        sendCommand("forward")
-                        Log.e("Person detected", "forward")
-                    } else if (personWidth > maxWidth) {
-                        sendCommand("backward")
-                        Log.e("Person detected", "backward")
-                    } else {
-                        sendCommand("forward")
-                        Log.e("Person detected", "forward")
-                    }
-                }
-            } else {
-                sendCommand("stop")
-                Log.e("Not detected", "stop")
-            }
-        } else {
-            sendCommand("stop")
-            Log.e("Not detected", "stop")
-        }
-        image.close()
-        return correctedResults ?: emptyList()
-    }
-
-
-    private fun processImageBySegmentation(
-        image: ImageProxy,
-        previewView: PreviewView,
-    ): Overlay.OverlayResult {
-        var bitmap: Bitmap? = null
-        var centroid: Pair<Float, Float>? = null;
-        if (frameCount % 1 == 0) {
-            results = personSegmentation.segmentLiveStreamFrame(image, false)
-            bitmap = results?.let { personSegmentation.setResults(it, previewView) }
-            centroid = bitmap?.let { calculateCentroid(it, previewView.width, previewView.height) }
-            Log.e(
-                "centroid during detection",
-                String.format(
-                    "frame count: %s, centroid: %s",
-                    frameCount.toString(),
-                    centroid.toString()
-                )
-            )
-            if (centroid != null) {
-                if (!trackerInitialized) {
-                    kalmanFilter.init(centroid.first, centroid.second)
-                    trackerInitialized = true
-                } else {
-                    kalmanFilter.correct(centroid.first, centroid.second)
-                }
-            }
-        } else {
-            val prediction = kalmanFilter.predict()
-            centroid = Pair(prediction.x.toFloat(), prediction.y.toFloat())
-            Log.e(
-                "centroid after detection",
-                String.format(
-                    "frame count: %s, centroid: %s",
-                    frameCount.toString(),
-                    centroid.toString()
-                )
-            )
-        }
-        frameCount += 1
-        var command: String = "stop"
-        if (centroid != null){
-            if (centroid.first != 0f && centroid.second != 0f && results != null){
-                command = sendMoveCommand(centroid, previewView)
-            }
-        }
-        else
-            sendCommand("stop")
-        lastCentroid = centroid
-
-        image.close()
-        return Overlay.OverlayResult(bitmap, centroid, command);
-    }
-
-
-    private fun sendMoveCommand(predicted: Pair<Float, Float>, previewView: PreviewView): String {
-        val centerX = predicted.first
-        val centerY = predicted.second
-
-        val screenCenterX = previewView.width / 2.0
-        val screenCenterY = previewView.height / 2.0
-
-        val deltaX = centerX - screenCenterX
-        val deltaY = centerY - screenCenterY
-
-        val thresholdX = threasholdWindowSize
-        val thresholdY = threasholdWindowSize
-
-        Log.e("tracking_point", String.format("%s, %s", centerX.toString(), centerY.toString()))
-        Log.e("delta", String.format("%s, %s", deltaX.toString(), deltaY.toString()))
-
-        when {
-            deltaX < -thresholdX -> {
-                sendCommand("left");
-                return "left";
-            }
-
-            deltaX > thresholdX -> {
-                sendCommand("right")
-                return "right"
-            }
-
-            deltaY < -thresholdY -> {
-                sendCommand("forward")
-                return "forward"
-            } // person is far (upper side)
-            deltaY > thresholdY -> {
-                sendCommand("backward")
-                return "backward"
-            } // person is too close (bottom side)
-            else -> {
-                sendCommand("stop")
-                return "stop"
-            }
-        }
-    }
-
-    // Helper function to calculate centroid from the ByteBuffer mask
-    private fun calculateCentroid(
-        bitmap: Bitmap,
-        previewWidth: Int,
-        previewHeight: Int
-    ): Pair<Float, Float>? {
-        var topX = -1.0
-        var topY = Float.MAX_VALUE
-        var personDetected = false
-
-        var sumX = 0.0
-        var sumY = 0.0
-        var pixelCount = 0
-
-        val outputWidth = bitmap.width
-        val outputHeight = bitmap.height
-        val scaleX = outputWidth.toFloat() / previewWidth
-        val scaleY = outputHeight.toFloat() / previewHeight
-        for (y in 0 until bitmap.height) {
-            for (x in 0 until bitmap.width) {
-                val maskPixelValue = bitmap[x, y]
-                if (maskPixelValue == android.graphics.Color.argb(180, 0, 255, 0)) {
-                    personDetected = true
-                    sumX += x * scaleX
-                    sumY += y * scaleY
-                    pixelCount++
-                }
-            }
-        }
-        return if (pixelCount > 0) {
-            Pair(topX.toFloat(), topY.toFloat())
-        } else {
-            null // No person detected
-        }
-    }
-
     companion object {
-        const val threasholdWindowSize: Float = 100f
+        const val threasholdWindowSize: Float = 200f
+    }
+
+    override fun updateResult(results: Overlay.OverlayResult) {
+        runOnUiThread {
+            overlayResult = results
+        }
     }
 }

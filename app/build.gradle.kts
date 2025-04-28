@@ -97,4 +97,6 @@ dependencies {
     implementation("org.opencv:opencv:4.11.0")
     implementation(platform("com.google.firebase:firebase-bom:33.12.0"))
     implementation("com.google.firebase:firebase-analytics")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+    implementation("androidx.constraintlayout:constraintlayout:2.2.1")
 }

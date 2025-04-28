@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
 
 class Overlay {
 
@@ -51,19 +53,19 @@ class Overlay {
             Log.e("OverlaySegmentation", "centerX: $centerX, centerY: $centerY")
             Log.e("OverlaySegmentation", "squareSize: $squareSize")
 
-            drawRect(
-                color = Color.Green.copy(alpha = 0.5f),
-                topLeft = Offset(centerX - squareSize / 2, centerY - squareSize / 2),
-                size = androidx.compose.ui.geometry.Size(squareSize, squareSize),
-                style = androidx.compose.ui.graphics.drawscope.Fill
-            )
+            val bitmap = results.bitmap ?: return@Canvas
+//
+//            drawRect(
+//                color = Color.Green.copy(alpha = 0.5f),
+//                topLeft = Offset(centerX - squareSize / 2, centerY - squareSize / 2),
+//                size = androidx.compose.ui.geometry.Size(squareSize, squareSize),
+//                style = androidx.compose.ui.graphics.drawscope.Fill
+//            )
 
-            if (results.bitmap != null) {
-                drawContext.canvas.nativeCanvas.drawBitmap(
-                    results.bitmap, 0f, 0f,
-                    Paint().apply { color = Color.Yellow.copy(alpha = 0.5f).toArgb() }
-                )
-            }
+            drawContext.canvas.nativeCanvas.drawBitmap(
+                bitmap, 0f, 0f,
+                Paint().apply { color = Color.Yellow.copy(alpha = 0.5f).toArgb() }
+            )
             results.centroid?.let {
                 drawContext.canvas.nativeCanvas.drawCircle(
                     it.first,
@@ -79,7 +81,7 @@ class Overlay {
 
     private fun DrawScope.drawRobotCommand(command: String){
         // Draw arrows at 50% transparency (alpha = 0.5f)
-        val arrowColor = Color.Green.copy(alpha = 0.5f)
+        val arrowColor = Color.Red.copy(alpha = 0.5f)
         val arrowSize = 50.dp.toPx()
         val arrowOffset = 100.dp.toPx()  // Distance from center
 
