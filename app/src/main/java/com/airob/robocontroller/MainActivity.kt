@@ -1,156 +1,367 @@
 package com.airob.robocontroller
 
-import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.RectF
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.navigation.NavController
-import androidx.navigation.compose.*
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+
 class MainActivity : ComponentActivity() {
+    private val cameraExecutor = Executors.newSingleThreadExecutor()
+    private val REQUEST_CODE_PERMISSIONS = 10
+    private val REQUIRED_PERMISSIONS = arrayOf(Manifest.permission.CAMERA)
+    private var lastCommand = "stop"
+    private lateinit var personDetector: PersonDetector
+
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        personDetector = PersonDetector(this)
+
+
         setContent {
-            AppNavigation()
+            MainScreen()
         }
+
+
     }
-}
 
-@Composable
-fun AppNavigation() {
-    val navController = rememberNavController()
-    NavHost(navController, startDestination = "control") {
-        composable("control") { ControlUI(navController) }
-        composable("camera") { PhoneCameraUI(navController) }
+    override fun onDestroy() {
+        super.onDestroy()
+        cameraExecutor.shutdown()
     }
-}
 
-@Composable
-fun ControlUI(navController: NavController) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        val context = LocalContext.current
-        Button(onClick = { sendCommand("forward", context) }) { Text("Move Forward") }
-        Spacer(modifier = Modifier.height(16.dp))
-        Row {
-            Button(onClick = { sendCommand("left", context) }) { Text("Left") }
-            Spacer(modifier = Modifier.width(16.dp))
-            Button(onClick = { sendCommand("right", context) }) { Text("Right") }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(onClick = { sendCommand("backward", context) }) { Text("Move Backward") }
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(onClick = { sendCommand("stop", context) }) { Text("Stop") }
-        Spacer(modifier = Modifier.height(32.dp))
-        Button(onClick = { navController.navigate("camera") }) { Text("Use Phone Camera") }
-    }
-}
-
-@Composable
-fun PhoneCameraUI(navController: NavController) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Back Camera Feed")
-        Spacer(modifier = Modifier.height(16.dp))
-
-        CameraPreview() // Only opens the back camera
-
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(onClick = { navController.navigate("control") }) {
-            Text("Back to Control")
-        }
-    }
-}
-
-@Composable
-fun CameraPreview() {
-    val lifecycleOwner = LocalContext.current as LifecycleOwner
-
-    AndroidView(
-        factory = { ctx ->
-            androidx.camera.view.PreviewView(ctx).apply {
-                val cameraProviderFuture: ListenableFuture<ProcessCameraProvider> =
-                    ProcessCameraProvider.getInstance(ctx)
-
-                cameraProviderFuture.addListener({
-                    val cameraProvider = cameraProviderFuture.get()
-
-                    // Ensure all previous bindings are cleared before binding again
-                    cameraProvider.unbindAll()
-
-                    val preview = Preview.Builder().build().also {
-                        it.setSurfaceProvider(surfaceProvider)
+    @Composable
+    fun Overlay(results: List<PersonDetector.DetectionResult>) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            results.forEach { result ->
+                drawRect(
+                    color = androidx.compose.ui.graphics.Color.Red,
+                    topLeft = Offset(result.boundingBox.left, result.boundingBox.top),
+                    size = Size(result.boundingBox.width(), result.boundingBox.height()),
+                    style = Stroke(width = 4f)
+                )
+                drawContext.canvas.nativeCanvas.drawText(
+                    "${result.label}",
+                    result.boundingBox.left,
+                    result.boundingBox.top - 10,
+                    android.graphics.Paint().apply {
+                        color = Color.YELLOW
+                        textSize = 40f
                     }
-
-                    val cameraSelector = CameraSelector.Builder()
-                        .requireLensFacing(CameraSelector.LENS_FACING_BACK)
-                        .build()
-
-                    try {
-                        cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            cameraSelector,
-                            preview
-                        )
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }, ContextCompat.getMainExecutor(ctx))
+                )
             }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
-}
+        }
+    }
 
 
+    @Composable
+    fun MainScreen() {
+        val navController = rememberNavController()
+        NavHost(navController = navController, startDestination = "control") {
+            composable("control") { ControlUI(navController) }
+            composable("camera") { CameraUI() }
+        }
+    }
 
-    private fun sendCommand(command: String, context: Context) {
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Composable
+    fun ControlUI(navController: NavHostController) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Button(onClick = {
+                sendCommand("forward")
+                lastCommand = "forward"
+            }) {
+                Text("Move Forward")
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Row {
+                Button(
+                    onClick = {
+                    },
+                    modifier = Modifier.pointerInteropFilter {
+                        when (it.action) {
+                            android.view.MotionEvent.ACTION_DOWN -> {
+                                sendCommand("left")
+                            }
+
+                            android.view.MotionEvent.ACTION_UP -> {
+                                sendCommand(lastCommand)
+                            }
+                        }
+                        true
+                    }
+                ) {
+                    Text("Left")
+                }
+                Spacer(modifier = Modifier.width(16.dp))
+                Button(
+                    onClick = {
+                    },
+                    modifier = Modifier.pointerInteropFilter {
+                        when (it.action) {
+                            android.view.MotionEvent.ACTION_DOWN -> {
+                                sendCommand("right")
+                            }
+
+                            android.view.MotionEvent.ACTION_UP -> {
+                                sendCommand(lastCommand)
+                            }
+                        }
+                        true
+                    }
+                ) {
+                    Text("Right")
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = {
+                sendCommand("backward")
+                lastCommand = "backward"
+            }) {
+                Text("Move Backward")
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = {
+                sendCommand("stop")
+                lastCommand = "stop"
+            }) {
+                Text("Stop")
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = { navController.navigate("camera") }) {
+                Text("Open Camera")
+            }
+        }
+    }
+
+    @Composable
+    fun CameraUI() {
+        Log.d("CameraUI", "CameraUI() called")
+        val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
+        val preview = Preview.Builder().build()
+        val cameraSelector = CameraSelector.Builder()
+            .requireLensFacing(CameraSelector.LENS_FACING_BACK) // Changed to back camera
+            .build()
+        val imageAnalysis = ImageAnalysis.Builder()
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+        var results by remember { mutableStateOf<List<PersonDetector.DetectionResult>>(emptyList()) }
+        val previewView = remember { PreviewView(context) }
+        LaunchedEffect(Unit) {
+            Log.d("CameraUI", "LaunchedEffect started")
+            if (allPermissionsGranted()) {
+                Log.d("CameraUI", "All permissions granted")
+                val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+                cameraProviderFuture.addListener({
+                    Log.d("CameraUI", "cameraProviderFuture.addListener started")
+                    try {
+                        val cameraProvider = cameraProviderFuture.get()
+                        Log.d("CameraUI", "cameraProviderFuture.get() success")
+                        imageAnalysis.setAnalyzer(cameraExecutor) { image ->
+                            Log.d("CameraUI", "imageAnalysis.setAnalyzer started")
+                            try {
+                                // Process your image...
+                                val newResults = processImage(image, previewView)
+                                results = newResults
+                            } catch (e: Exception) {
+                                Log.e("CameraUI", "Error processing image", e)
+                                e.printStackTrace()
+                            } finally {
+                                image.close() // Always close to allow the next frame
+                            }
+                        }
+                        try {
+                            cameraProvider.unbindAll()
+                            Log.d("CameraUI", "cameraProvider.unbindAll() success")
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                cameraSelector,
+                                preview,
+                                imageAnalysis
+                            )
+                            Log.d("CameraUI", "cameraProvider.bindToLifecycle() success")
+                        } catch (e: Exception) {
+                            Log.e("CameraUI", "Use case binding failed", e)
+                        }
+                    } catch (e: Exception) {
+                        Log.e("CameraUI", "cameraProviderFuture.get() failed", e)
+                        e.printStackTrace()
+                    } finally {
+                        Log.d("CameraUI", "cameraProviderFuture.addListener finished")
+                    }
+                }, ContextCompat.getMainExecutor(context))
+            } else {
+                Log.d("CameraUI", "Permissions not granted")
+                ActivityCompat.requestPermissions(
+                    context as MainActivity,
+                    REQUIRED_PERMISSIONS,
+                    REQUEST_CODE_PERMISSIONS
+                )
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            AndroidView(
+                factory = { context ->
+                    previewView.apply {
+                        preview.setSurfaceProvider(surfaceProvider)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            Overlay(results = results)
+        }
+    }
+
+    private fun sendCommand(command: String) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 RetrofitClient.apiService.sendCommand(Command(command))
             } catch (e: Exception) {
                 e.printStackTrace()
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(context, "Failed to send command: ${e.message}", Toast.LENGTH_SHORT).show()
+                runOnUiThread {
+                    showToast("Failed to send command")
                 }
             }
         }
     }
 
+    private fun allPermissionsGranted() = REQUIRED_PERMISSIONS.all {
+        ContextCompat.checkSelfPermission(
+            baseContext, it
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<String>, grantResults:
+        IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_PERMISSIONS) {
+            if (allPermissionsGranted()) {
+                // Permissions granted, restart camera
+                showToast("Permissions granted.")
+            } else {
+                showToast("Permissions not granted by the user.")
+                finish()
+            }
+        }
+    }
 
+    private fun showToast(message: String) {
+        val toast = Toast.makeText(this, message, Toast.LENGTH_SHORT)
+        toast.show()
+    }
 
+    private fun processImage(
+        image: ImageProxy,
+        previewView: PreviewView
+    ): List<PersonDetector.DetectionResult> {
+        val results = personDetector.detect(image)
+        val correctedResults = results?.map { result ->
+            val boundingBox = result.boundingBox
+            val imageWidth = image.width.toFloat()
+            val imageHeight = image.height.toFloat()
+            val previewWidth = previewView.width.toFloat()
+            val previewHeight = previewView.height.toFloat()
+
+            val scaleX = previewWidth / imageWidth
+            val scaleY = previewHeight / imageHeight
+
+            val scaledLeft = boundingBox.left * scaleX
+            val scaledTop = boundingBox.top * scaleY
+            val scaledRight = boundingBox.right * scaleX
+            val scaledBottom = boundingBox.bottom * scaleY
+
+            val correctedBoundingBox = RectF(scaledLeft, scaledTop, scaledRight, scaledBottom)
+            PersonDetector.DetectionResult(correctedBoundingBox, result.label)
+        }
+
+        // Check if a person is detected and send commands to the robot
+        if (correctedResults != null) {
+            if (correctedResults.any { it.label == "person" }) {
+                val personResult = correctedResults.first { it.label == "person" }
+                val personCenterX = personResult.boundingBox.centerX()
+                val personWidth = personResult.boundingBox.width()
+                val previewCenterX = previewView.width / 2f
+                val centerThreshold = previewView.width / 4f // Adjust this threshold as needed
+                val minWidth = previewView.width / 4f // Adjust this threshold as needed
+                val maxWidth = previewView.width / 2f // Adjust this threshold as needed
+
+                if (personCenterX < previewCenterX - centerThreshold) {
+                    sendCommand("left")
+                    Log.e("Person detected", "left")
+                } else if (personCenterX > previewCenterX + centerThreshold) {
+                    sendCommand("right")
+                    Log.e("Person detected", "right")
+                } else {
+                    if (personWidth < minWidth) {
+                        sendCommand("forward")
+                        Log.e("Person detected", "forward")
+                    } else if (personWidth > maxWidth) {
+                        sendCommand("backward")
+                        Log.e("Person detected", "backward")
+                    } else {
+                        sendCommand("forward")
+                        Log.e("Person detected", "forward")
+                    }
+                }
+            } else {
+                sendCommand("stop")
+                Log.e("Not detected", "stop")
+            }
+        } else {
+            sendCommand("stop")
+            Log.e("Not detected", "stop")
+        }
+        image.close()
+        return correctedResults ?: emptyList()
+    }
+}
