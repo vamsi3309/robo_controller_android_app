@@ -36,8 +36,12 @@ class MyImageAnalyzer(
     private val robotControl: RobotControl = RobotControl()
     private var isProcessingFrame = false
     private lateinit var kalmanFilter: KalmanTracker
-    private var frameCount = 1;
+    private var frameCount = 1
     private var previousBitmap: Bitmap? = null
+    private val personTracker = PersonTracker()
+    private val componentsAnalyzer = ConnectedComponentsAnalyzer()
+    private var trackedPeople = listOf<PersonTracker.Person>()
+    private var targetPersonId: Int? = null // ID of person being tracked for robot control
 
 
     init {
@@ -49,6 +53,15 @@ class MyImageAnalyzer(
             Log.d("OpenCV", "OpenCV loaded successfully")
             kalmanFilter = KalmanTracker()
         }
+    }
+
+    /**
+     * Cleanup method to reset person tracking when leaving the screen.
+     * Should be called when the automatic controller is disposed.
+     */
+    fun cleanup() {
+        personTracker.reset()
+        Log.d("MyImageAnalyzer", "Cleanup complete - person knowledge cleared")
     }
 
     @SuppressLint("UnsafeOptInUsageError")
@@ -73,11 +86,11 @@ class MyImageAnalyzer(
             }
         }
         else{
-           if (previousBitmap != null) {
+           if (previousBitmap != null && trackedPeople.isNotEmpty()) {
                val newCentroid = kalmanFilter.predict()
                centroid = Pair(newCentroid.x.toFloat(), newCentroid.y.toFloat())
                val command = sendMoveCommand(centroid!!)
-               resultListener.updateResult(Overlay.OverlayResult(previousBitmap!!, centroid, command))
+               resultListener.updateResult(Overlay.OverlayResult(previousBitmap!!, trackedPeople, command, targetPersonId))
            }
            else{
                resultListener.updateResult(Overlay.OverlayResult(null, null, "stop"))
@@ -110,60 +123,122 @@ class MyImageAnalyzer(
         segmentationMask: SegmentationMask,
         imageProxy: ImageProxy
     ) {
-        val maskInfo = extractMaskInfo(segmentationMask)
+        val maskInfo = extractMaskInfo(segmentationMask, imageProxy)
         var command = "stop"
         if (maskInfo != null) {
-            val (bitmap, maskWidth, maskHeight, newCentroid) = maskInfo
+            val (compositeBitmap, people) = maskInfo
+            trackedPeople = people
 
-            if (newCentroid != null) {
-                centroid = newCentroid
-                command = sendMoveCommand(newCentroid)
-                kalmanFilter.correct(newCentroid.first, newCentroid.second)
+            // Select target person (largest person or previously tracked)
+            val targetPerson = selectTargetPerson(people)
+            
+            if (targetPerson != null) {
+                targetPersonId = targetPerson.id
+                centroid = targetPerson.centroid
+                command = sendMoveCommand(targetPerson.centroid)
+                kalmanFilter.correct(targetPerson.centroid.first, targetPerson.centroid.second)
+            } else {
+                targetPersonId = null
             }
-            previousBitmap = bitmap
-            val result = Overlay.OverlayResult(bitmap, newCentroid, command)
+            
+            previousBitmap = compositeBitmap
+            val result = Overlay.OverlayResult(compositeBitmap, people, command, targetPersonId)
             resultListener.updateResult(result)
         }
         imageProxy.close()
     }
 
-    private fun extractMaskInfo(segmentationMask: SegmentationMask): MaskInfo? {
+    private fun extractMaskInfo(segmentationMask: SegmentationMask, imageProxy: ImageProxy): MultiPersonMaskInfo? {
         val buffer = segmentationMask.buffer
         val maskWidth = segmentationMask.width
         val maskHeight = segmentationMask.height
-        var sumX = 0f
-        var sumY = 0f
-        var count = 0
         val previewWidth = previewView.width
         val previewHeight = previewView.height
         val scaleX = previewWidth.toFloat() / maskWidth
         val scaleY = previewHeight.toFloat() / maskHeight
 
-
-        val bitmap = createBitmap(maskWidth, maskHeight)
+        // Create binary mask bitmap
+        val maskBitmap = createBitmap(maskWidth, maskHeight)
         for (y in 0 until maskHeight) {
             for (x in 0 until maskWidth) {
                 val confidence = buffer.float
-
                 if (confidence > 0.5f) {
-                    sumX += x
-                    sumY += y
-                    count++
-                    bitmap[x, y] = Color.GREEN
+                    maskBitmap[x, y] = Color.WHITE
                 } else {
-                    bitmap[x, y] = Color.TRANSPARENT
+                    maskBitmap[x, y] = Color.TRANSPARENT
                 }
             }
         }
 
-        val centroid = if (count > 0) {
-            Pair(previewWidth - (sumX / count)*scaleX, (sumY / count)*scaleY)  //flipped
-        } else {
-            null
-        }
-        val scaledBitmap = flipBitmapHorizontal(bitmap.scale(previewWidth, previewHeight))
+        // Clean mask and separate person blobs
+        val cleanedMask = componentsAnalyzer.cleanMask(maskBitmap)
+        val blobs = componentsAnalyzer.separatePersonBlobs(cleanedMask, minBlobArea = 3000f)
 
-        return MaskInfo(scaledBitmap, maskWidth, maskHeight, centroid)
+        if (blobs.isEmpty()) {
+            return null
+        }
+
+        // Get original image for color analysis
+        val originalBitmap = imageProxy.toBitmap()
+
+        // Track people across frames
+        val people = personTracker.updateTracking(blobs, originalBitmap)
+
+        // Create composite visualization bitmap
+        val compositeBitmap = createBitmap(previewWidth, previewHeight)
+        
+        // Draw each person with their assigned color
+        for (person in people) {
+            val personColor = personTracker.getColorForPerson(person.id)
+            drawPersonOnBitmap(compositeBitmap, person, scaleX, scaleY, personColor)
+        }
+
+        // Flip for front camera
+        val flippedBitmap = flipBitmapHorizontal(compositeBitmap)
+        
+        // Flip person centroids for front camera
+        val flippedPeople = people.map { person ->
+            person.copy(
+                centroid = Pair(
+                    previewWidth - person.centroid.first * scaleX,
+                    person.centroid.second * scaleY
+                )
+            )
+        }
+
+        return MultiPersonMaskInfo(flippedBitmap, flippedPeople)
+    }
+
+    private fun drawPersonOnBitmap(
+        bitmap: Bitmap,
+        person: PersonTracker.Person,
+        scaleX: Float,
+        scaleY: Float,
+        color: Int
+    ) {
+        val bbox = person.boundingBox
+        val startX = (bbox.left * scaleX).toInt().coerceIn(0, bitmap.width - 1)
+        val startY = (bbox.top * scaleY).toInt().coerceIn(0, bitmap.height - 1)
+        val endX = (bbox.right * scaleX).toInt().coerceIn(0, bitmap.width - 1)
+        val endY = (bbox.bottom * scaleY).toInt().coerceIn(0, bitmap.height - 1)
+
+        for (y in startY until endY) {
+            for (x in startX until endX) {
+                bitmap[x, y] = color
+            }
+        }
+    }
+
+    private fun selectTargetPerson(people: List<PersonTracker.Person>): PersonTracker.Person? {
+        if (people.isEmpty()) return null
+        
+        // If we have a current target, try to keep tracking them
+        targetPersonId?.let { currentId ->
+            people.find { it.id == currentId }?.let { return it }
+        }
+        
+        // Otherwise, select the largest person (closest to camera)
+        return people.maxByOrNull { it.area }
     }
 
     private fun sendMoveCommand(predicted: Pair<Float, Float>): String {
@@ -214,5 +289,10 @@ class MyImageAnalyzer(
         val width: Int,
         val height: Int,
         val centroid: Pair<Float, Float>?
+    )
+
+    private data class MultiPersonMaskInfo(
+        val bitmap: Bitmap,
+        val people: List<PersonTracker.Person>
     )
 }

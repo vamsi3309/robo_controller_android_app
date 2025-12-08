@@ -310,6 +310,14 @@ class MainActivity : ComponentActivity(), OverlayResultListener{
                 )
             }
         }
+        
+        // Cleanup when leaving the automatic controller screen
+        DisposableEffect(Unit) {
+            onDispose {
+                Log.d("CameraUI", "AutomaticController disposed - cleaning up")
+                imageAnalyzer.cleanup()
+            }
+        }
         Box(modifier = Modifier.fillMaxSize()){
             AndroidView(
                 factory = { context ->
@@ -325,7 +333,7 @@ class MainActivity : ComponentActivity(), OverlayResultListener{
             } else {
                 overlay.OverlaySegmentation(
                     Overlay.OverlayResult(previewView.bitmap,
-                    overlayResult!!.centroid, overlayResult!!.command))
+                    overlayResult!!.people, overlayResult!!.command, overlayResult!!.targetPersonId))
             }
         }
         }

@@ -8,12 +8,12 @@ import kotlinx.coroutines.launch
 class RobotControl {
     fun sendCommand(command: String) {
         Log.e("Robot Command", command)
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                RetrofitClient.apiService.sendCommand(Command(command))
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
+//        CoroutineScope(Dispatchers.IO).launch {
+//            try {
+//                RetrofitClient.apiService.sendCommand(Command(command))
+//            } catch (e: Exception) {
+//                e.printStackTrace()
+//            }
+//        }
     }
 }

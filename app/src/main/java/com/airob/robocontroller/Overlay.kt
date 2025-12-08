@@ -54,25 +54,88 @@ class Overlay {
             Log.e("OverlaySegmentation", "squareSize: $squareSize")
 
             val bitmap = results.bitmap ?: return@Canvas
-//
-//            drawRect(
-//                color = Color.Green.copy(alpha = 0.5f),
-//                topLeft = Offset(centerX - squareSize / 2, centerY - squareSize / 2),
-//                size = androidx.compose.ui.geometry.Size(squareSize, squareSize),
-//                style = androidx.compose.ui.graphics.drawscope.Fill
-//            )
 
+            // Draw the composite segmentation bitmap
             drawContext.canvas.nativeCanvas.drawBitmap(
                 bitmap, 0f, 0f,
                 Paint().apply { color = Color.Yellow.copy(alpha = 0.5f).toArgb() }
             )
-            results.centroid?.let {
-                drawContext.canvas.nativeCanvas.drawCircle(
-                    it.first,
-                    it.second,
-                    20f,
-                    Paint().apply { color = Color.Red.copy(alpha = 0.5f).toArgb() }
-                )
+            
+            // Draw person information (centroids, IDs, dominant colors)
+            results.people?.let { people ->
+                for (person in people) {
+                    // Draw centroid circle
+                    val isTarget = person.id == results.targetPersonId
+                    val centroidColor = if (isTarget) Color.Red else Color.Blue
+                    val centroidRadius = if (isTarget) 30f else 20f
+                    
+                    drawContext.canvas.nativeCanvas.drawCircle(
+                        person.centroid.first,
+                        person.centroid.second,
+                        centroidRadius,
+                        Paint().apply { 
+                            color = centroidColor.copy(alpha = 0.8f).toArgb()
+                            style = Paint.Style.FILL
+                        }
+                    )
+                    
+                    // Draw person ID label
+                    val labelText = "P${person.id}${if (isTarget) " ★" else ""}"
+                    val textPaint = Paint().apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 40f
+                        isFakeBoldText = true
+                        setShadowLayer(4f, 2f, 2f, android.graphics.Color.BLACK)
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(
+                        labelText,
+                        person.centroid.first - 20f,
+                        person.centroid.second - centroidRadius - 10f,
+                        textPaint
+                    )
+                    
+                    // Draw similarity score (if person was matched, not new)
+                    if (person.matchSimilarity > 0f) {
+                        val similarityText = String.format("%.2f", person.matchSimilarity)
+                        val similarityPaint = Paint().apply {
+                            color = android.graphics.Color.YELLOW
+                            textSize = 28f
+                            setShadowLayer(3f, 1f, 1f, android.graphics.Color.BLACK)
+                        }
+                        drawContext.canvas.nativeCanvas.drawText(
+                            similarityText,
+                            person.centroid.first - 15f,
+                            person.centroid.second - centroidRadius - 50f,
+                            similarityPaint
+                        )
+                    }
+                    
+                    // Draw dominant color indicators (small circles)
+                    val colorIndicatorRadius = 15f
+                    val colorSpacing = 35f
+                    person.dominantColors.forEachIndexed { index, dominantColor ->
+                        drawContext.canvas.nativeCanvas.drawCircle(
+                            person.centroid.first - colorSpacing + (index * colorSpacing),
+                            person.centroid.second + centroidRadius + 25f,
+                            colorIndicatorRadius,
+                            Paint().apply { 
+                                color = dominantColor
+                                style = Paint.Style.FILL
+                            }
+                        )
+                        // Draw border around color indicator
+                        drawContext.canvas.nativeCanvas.drawCircle(
+                            person.centroid.first - colorSpacing + (index * colorSpacing),
+                            person.centroid.second + centroidRadius + 25f,
+                            colorIndicatorRadius,
+                            Paint().apply { 
+                                color = android.graphics.Color.WHITE
+                                style = Paint.Style.STROKE
+                                strokeWidth = 2f
+                            }
+                        )
+                    }
+                }
             }
 
             drawRobotCommand(command = results.command)
@@ -139,7 +202,8 @@ class Overlay {
 
     data class OverlayResult(
         val bitmap: Bitmap?,
-        val centroid: Pair<Float, Float>?,
-        val command: String
+        val people: List<PersonTracker.Person>?,
+        val command: String,
+        val targetPersonId: Int? = null
     )
 }
